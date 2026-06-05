@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Send, Square, Volume2, VolumeX } from "lucide-react";
+import { Mic, MicOff, Send, Square, Volume2, VolumeX, Languages } from "lucide-react";
 import { JarvisOrb } from "@/components/JarvisOrb";
 import { speak, stopSpeaking, useSpeechRecognition } from "@/hooks/useVoice";
 import { Button } from "@/components/ui/button";
@@ -12,11 +12,11 @@ export const Route = createFileRoute("/")({
   component: JarvisPage,
   head: () => ({
     meta: [
-      { title: "Jarvis — Your AI Voice Assistant" },
+      { title: "J.A.R.V.I.S — AI Voice Assistant by Siva Kumar" },
       {
         name: "description",
         content:
-          "Jarvis is a futuristic AI voice assistant that understands Tamil + English commands.",
+          "Jarvis — Built by Siva Kumar. Speaks fluent Tamil & English. Updated daily like ChatGPT.",
       },
     ],
   }),
@@ -24,15 +24,58 @@ export const Route = createFileRoute("/")({
 
 type Msg = { role: "user" | "assistant"; content: string };
 type Status = "idle" | "listening" | "thinking" | "speaking";
+type Lang = "tamil" | "english" | "tanglish";
 
 const CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/jarvis-chat`;
 
+const LANG_CONFIG: Record<Lang, { label: string; recLang: string; greeting: string; placeholder: string }> = {
+  tamil: {
+    label: "தமிழ்",
+    recLang: "ta-IN",
+    greeting: "வணக்கம் boss! நான் Jarvis — Siva Kumar என்னை உருவாக்கினாங்க. தினமும் update ஆவேன். 'என்ன செய்ய முடியும்' னு கேளுங்க, அல்லது interview prep-க்கு company name சொல்லுங்க!",
+    placeholder: "கேள்வி கேளுங்க அல்லது 'TCS interview questions' சொல்லுங்க...",
+  },
+  english: {
+    label: "English",
+    recLang: "en-IN",
+    greeting: "Hello boss! I'm Jarvis v05/06/2026, built by Siva Kumar. Updated daily. Say 'what can you do' for features, or 'I have an interview at [Company]' for interview prep!",
+    placeholder: "Ask anything or say 'Google interview questions'...",
+  },
+  tanglish: {
+    label: "Tanglish",
+    recLang: "en-IN",
+    greeting: "Hello boss! Naan Jarvis v05/06/2026 — Siva Kumar build பண்ணாங்க. Daily update aaguveen. 'What can you do' nu kelunga features-ku, illa 'TCS interview-ku questions sollu' nu sollunga!",
+    placeholder: "Kelu boss — or type 'Zoho interview questions'...",
+  },
+};
+
+const STATUS_TEXT: Record<Lang, Record<Status, string>> = {
+  tamil: {
+    idle: '"TCS interview questions sollu" | "உன்னோட features என்ன?" | "WhatsApp திற" — ஏதாவது கேளுங்க boss.',
+    listening: "சொல்லுங்க boss...",
+    thinking: "யோசிக்கிறேன்...",
+    speaking: "பேசுகிறேன்...",
+  },
+  english: {
+    idle: 'Try: "Google interview questions" | "What can you do?" | "Open WhatsApp" — I\'m ready boss.',
+    listening: "Listening boss...",
+    thinking: "Thinking...",
+    speaking: "Speaking...",
+  },
+  tanglish: {
+    idle: 'Try: "Zoho interview prep" | "What features do you have?" | "Flashlight on" — ready boss.',
+    listening: "Sollunga boss...",
+    thinking: "Yosichittu irukken...",
+    speaking: "Speaking...",
+  },
+};
+
 function JarvisPage() {
+  const [lang, setLang] = useState<Lang>("tanglish");
   const [messages, setMessages] = useState<Msg[]>([
     {
       role: "assistant",
-      content:
-        "Hello boss. Naan Jarvis. Mic press pannunga, illa keezhe type pannunga — naan ready.",
+      content: LANG_CONFIG["tanglish"].greeting,
     },
   ]);
   const [status, setStatus] = useState<Status>("idle");
@@ -53,6 +96,21 @@ function JarvisPage() {
     }
   }, []);
 
+  // When language changes, show appropriate greeting
+  const switchLang = (newLang: Lang) => {
+    if (newLang === lang) return;
+    setLang(newLang);
+    stopSpeaking();
+    const greeting = LANG_CONFIG[newLang].greeting;
+    setMessages([{ role: "assistant", content: greeting }]);
+    if (!muted) {
+      setTimeout(() => {
+        speak(greeting, newLang, () => {});
+      }, 200);
+    }
+    toast.success(`Language switched to ${LANG_CONFIG[newLang].label}`);
+  };
+
   const handleSend = useCallback(
     async (userText: string) => {
       const trimmed = userText.trim();
@@ -61,6 +119,18 @@ function JarvisPage() {
       const next: Msg[] = [...messages, { role: "user", content: trimmed }];
       setMessages(next);
       setStatus("thinking");
+
+      // Add language instruction to the message context
+      const langInstruction = lang === "tamil"
+        ? "[Respond ONLY in fluent Tamil. Use Tamil script.]"
+        : lang === "english"
+        ? "[Respond ONLY in English.]"
+        : "[Respond in natural Tanglish — Tamil + English mix.]";
+
+      const augmentedMessages = [
+        { role: "user" as const, content: langInstruction },
+        ...next,
+      ];
 
       const ctrl = new AbortController();
       abortRef.current = ctrl;
@@ -72,17 +142,17 @@ function JarvisPage() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
           },
-          body: JSON.stringify({ messages: next }),
+          body: JSON.stringify({ messages: augmentedMessages }),
           signal: ctrl.signal,
         });
 
         if (resp.status === 429) {
-          toast.error("Rate limit reached. Konjam wait pannunga.");
+          toast.error(lang === "tamil" ? "வேகமாக அனுப்புகிறீர்கள். கொஞ்சம் wait பண்ணுங்க." : "Rate limit reached. Konjam wait pannunga.");
           setStatus("idle");
           return;
         }
         if (resp.status === 402) {
-          toast.error("AI credits theendiruchu. Add funds in workspace.");
+          toast.error(lang === "tamil" ? "AI credits முடிந்துவிட்டது. Funds add பண்ணுங்க." : "AI credits theendiruchu. Add funds in workspace.");
           setStatus("idle");
           return;
         }
@@ -133,19 +203,19 @@ function JarvisPage() {
         // Speak full reply
         if (assistant && !muted) {
           setStatus("speaking");
-          speak(assistant, () => setStatus("idle"));
+          speak(assistant, lang, () => setStatus("idle"));
         } else {
           setStatus("idle");
         }
       } catch (e: any) {
         if (e.name !== "AbortError") {
           console.error(e);
-          toast.error("Connection issue. Try again.");
+          toast.error(lang === "tamil" ? "இணைப்பு பிரச்சனை. மீண்டும் முயற்சி செய்யுங்க." : "Connection issue. Try again.");
         }
         setStatus("idle");
       }
     },
-    [messages, muted],
+    [messages, muted, lang],
   );
 
   const onVoiceResult = useCallback(
@@ -160,7 +230,10 @@ function JarvisPage() {
     [handleSend],
   );
 
-  const { isListening, supported, start, stop } = useSpeechRecognition(onVoiceResult);
+  const { isListening, supported, start, stop } = useSpeechRecognition(
+    onVoiceResult,
+    LANG_CONFIG[lang].recLang,
+  );
 
   useEffect(() => {
     if (isListening) setStatus("listening");
@@ -169,7 +242,7 @@ function JarvisPage() {
 
   const toggleMic = () => {
     if (!supported) {
-      toast.error("Voice input not supported in this browser. Use Chrome.");
+      toast.error(lang === "tamil" ? "இந்த browser-ல் voice input support இல்லை. Chrome பயன்படுத்துங்க." : "Voice input not supported. Use Chrome.");
       return;
     }
     stopSpeaking();
@@ -184,6 +257,10 @@ function JarvisPage() {
     setStatus("idle");
   };
 
+  const interimText = interim
+    ? `"${interim}"`
+    : STATUS_TEXT[lang][status];
+
   return (
     <div className="relative min-h-screen overflow-hidden">
       {/* background grid */}
@@ -195,23 +272,51 @@ function JarvisPage() {
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="size-2 rounded-full bg-primary shadow-[0_0_12px_var(--jarvis-cyan)]" />
-            <h1 className="text-sm font-semibold tracking-[0.3em] text-primary text-glow">
-              J.A.R.V.I.S
-            </h1>
+            <div>
+              <h1 className="text-sm font-semibold tracking-[0.3em] text-primary text-glow">
+                J.A.R.V.I.S
+              </h1>
+              <p className="text-[10px] text-muted-foreground tracking-widest">
+                BY SIVA KUMAR · v05/06/2026 · DAILY UPDATES
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="hidden sm:inline">SYSTEM</span>
-            <span
-              className={cn(
-                "rounded-full border border-primary/30 px-2 py-0.5 uppercase tracking-widest",
-                status === "idle" && "text-primary",
-                status === "listening" && "text-accent",
-                status === "thinking" && "text-primary",
-                status === "speaking" && "text-primary",
-              )}
-            >
-              {status}
-            </span>
+
+          <div className="flex items-center gap-2">
+            {/* Language Selector */}
+            <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-card/60 p-1 backdrop-blur-sm">
+              <Languages className="size-3.5 text-muted-foreground ml-2 mr-1" />
+              {(["tamil", "english", "tanglish"] as Lang[]).map((l) => (
+                <button
+                  key={l}
+                  onClick={() => switchLang(l)}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-[11px] font-semibold tracking-wide transition-all",
+                    lang === l
+                      ? "bg-primary text-primary-foreground shadow-[0_0_10px_var(--jarvis-cyan)]"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {LANG_CONFIG[l].label}
+                </button>
+              ))}
+            </div>
+
+            {/* Status badge */}
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="hidden sm:inline">SYSTEM</span>
+              <span
+                className={cn(
+                  "rounded-full border border-primary/30 px-2 py-0.5 uppercase tracking-widest",
+                  status === "idle" && "text-primary",
+                  status === "listening" && "text-accent",
+                  status === "thinking" && "text-primary",
+                  status === "speaking" && "text-primary",
+                )}
+              >
+                {status}
+              </span>
+            </div>
           </div>
         </header>
 
@@ -222,14 +327,8 @@ function JarvisPage() {
           <div className="min-h-[2.5rem] max-w-xl text-center text-sm text-muted-foreground">
             {interim ? (
               <span className="italic text-foreground/80">"{interim}"</span>
-            ) : status === "listening" ? (
-              "Sollunga boss..."
-            ) : status === "thinking" ? (
-              "Yosichittu irukken..."
-            ) : status === "speaking" ? (
-              "Speaking..."
             ) : (
-              'Try: "Open WhatsApp", "Call Amma", "Flashlight on", or ask me anything.'
+              <span>{interimText}</span>
             )}
           </div>
         </section>
@@ -294,7 +393,7 @@ function JarvisPage() {
             <Input
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Type a command for Jarvis..."
+              placeholder={LANG_CONFIG[lang].placeholder}
               className="h-12 rounded-full border-primary/25 bg-card/60 px-5 backdrop-blur-sm focus-visible:ring-primary/40"
             />
             <Button

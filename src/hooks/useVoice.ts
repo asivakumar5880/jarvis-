@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Listener = (text: string, isFinal: boolean) => void;
+type Lang = "tamil" | "english" | "tanglish";
 
 interface SpeechRecognitionLike extends EventTarget {
   lang: string;
@@ -21,7 +22,7 @@ declare global {
   }
 }
 
-export function useSpeechRecognition(onResult: Listener) {
+export function useSpeechRecognition(onResult: Listener, recLang: string = "en-IN") {
   const [isListening, setIsListening] = useState(false);
   const [supported, setSupported] = useState(true);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
@@ -38,7 +39,7 @@ export function useSpeechRecognition(onResult: Listener) {
     const rec = new Ctor();
     rec.continuous = false;
     rec.interimResults = true;
-    rec.lang = "en-IN"; // English (India) handles Tanglish well
+    rec.lang = recLang; // Dynamically set language
     rec.onresult = (e: any) => {
       let interim = "";
       let final = "";
@@ -56,7 +57,7 @@ export function useSpeechRecognition(onResult: Listener) {
     return () => {
       rec.abort();
     };
-  }, [onResult]);
+  }, [onResult, recLang]); // Re-init when lang changes
 
   const start = useCallback(() => {
     if (!recRef.current) return;
@@ -76,23 +77,52 @@ export function useSpeechRecognition(onResult: Listener) {
   return { isListening, supported, start, stop };
 }
 
-export function speak(text: string, onEnd?: () => void) {
+/**
+ * Speak text using the browser's speech synthesis.
+ * Picks the best available voice for the given language.
+ */
+export function speak(text: string, lang: Lang = "tanglish", onEnd?: () => void) {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
     onEnd?.();
     return;
   }
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = "en-IN";
-  u.rate = 1;
-  u.pitch = 1;
-  // Try to pick an Indian English voice if available
+
   const voices = window.speechSynthesis.getVoices();
-  const v =
-    voices.find((v) => /en-IN/i.test(v.lang)) ||
-    voices.find((v) => /ta-IN|ta_IN/i.test(v.lang)) ||
-    voices.find((v) => /en/i.test(v.lang));
-  if (v) u.voice = v;
+
+  if (lang === "tamil") {
+    // Prefer a Tamil (ta-IN) voice
+    u.lang = "ta-IN";
+    u.rate = 0.92;
+    u.pitch = 1.05;
+    const v =
+      voices.find((v) => /ta-IN|ta_IN/i.test(v.lang)) ||
+      voices.find((v) => /ta/i.test(v.lang)) ||
+      voices.find((v) => /en-IN/i.test(v.lang)) ||
+      voices.find((v) => /en/i.test(v.lang));
+    if (v) u.voice = v;
+  } else if (lang === "english") {
+    u.lang = "en-IN";
+    u.rate = 1;
+    u.pitch = 1;
+    const v =
+      voices.find((v) => /en-IN/i.test(v.lang)) ||
+      voices.find((v) => /en-GB/i.test(v.lang)) ||
+      voices.find((v) => /en/i.test(v.lang));
+    if (v) u.voice = v;
+  } else {
+    // Tanglish — use en-IN (handles mixed content best)
+    u.lang = "en-IN";
+    u.rate = 1;
+    u.pitch = 1;
+    const v =
+      voices.find((v) => /en-IN/i.test(v.lang)) ||
+      voices.find((v) => /ta-IN|ta_IN/i.test(v.lang)) ||
+      voices.find((v) => /en/i.test(v.lang));
+    if (v) u.voice = v;
+  }
+
   u.onend = () => onEnd?.();
   window.speechSynthesis.speak(u);
 }
